@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MotionGuard - Multi-Mode Phone Movement Detector</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js for synthesized alarm and feedback sounds -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    animation: {
+                        'pulse-fast': 'pulse 0.8s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                        'ping-slow': 'ping 2s cubic-bezier(0, 0, 0.2, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-between selection:bg-indigo-500 selection:text-white overflow-x-hidden">
+
+    <!-- Top Navigation / Header -->
+    <header class="w-full border-b border-slate-800/80 bg-slate-900/50 backdrop-blur-md sticky top-0 z-30">
+        <div class="max-w-lg mx-auto px-4 py-3.5 flex items-center justify-between">
+            <div class="flex items-center space-x-2.5">
+                <div class="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base tracking-tight text-white leading-none">MotionGuard</h1>
+                    <span class="text-[11px] font-medium text-slate-400">Multi-Sensor Sentinel</span>
+                </div>
+            </div>
+            
+            <!-- Sensor Status Badge -->
+            <div id="sensorBadge" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700/80">
+                <span id="sensorDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                <span id="sensorStatusText">Standby</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 w-full max-w-lg mx-auto px-4 py-4 flex flex-col space-y-4">
+
+        <!-- Detection Method Switcher (Works even if Motion Sensors are blocked!) -->
+        <section class="bg-slate-900 border border-slate-800 p-1.5 rounded-2xl grid grid-cols-3 gap-1">
+            <button id="modeBtn-sensor" onclick="switchMode('sensor')" class="py-2 px-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white shadow transition-all flex flex-col items-center justify-center space-y-0.5">
+                <span>1. Shake / Tilt</span>
+                <span class="text-[10px] font-normal opacity-80">Accelerometer</span>
+            </button>
+            <button id="modeBtn-camera" onclick="switchMode('camera')" class="py-2 px-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-all flex flex-col items-center justify-center space-y-0.5">
+                <span>2. Camera Motion</span>
+                <span class="text-[10px] font-normal opacity-80">Optical Flow</span>
+            </button>
+            <button id="modeBtn-gps" onclick="switchMode('gps')" class="py-2 px-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-all flex flex-col items-center justify-center space-y-0.5">
+                <span>3. GPS Travel</span>
+                <span class="text-[10px] font-normal opacity-80">Walk / Vehicle</span>
+            </button>
+        </section>
+
+        <!-- Mode Guidance Tip -->
+        <div id="modeTipBox" class="bg-indigo-950/40 border border-indigo-500/30 rounded-xl px-3.5 py-2.5 text-xs text-indigo-200 flex items-start space-x-2.5">
+            <svg class="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            <p id="modeTipText"><strong>Shake / Tilt Mode:</strong> Best for detecting if someone picks up or nudges your phone. <em>Tip: If your browser blocks motion sensors inside an embedded preview, switch to <strong>Camera Motion</strong> above!</em></p>
+        </div>
+
+        <!-- Custom Message Toast -->
+        <div id="toastBox" class="hidden transform transition-all duration-300 rounded-xl p-3.5 text-sm font-medium border flex items-start space-x-3 shadow-lg">
+            <svg id="toastIcon" class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"></svg>
+            <div class="flex-1 space-y-1">
+                <div id="toastMessage">Message here</div>
+                <div id="toastSub" class="text-xs opacity-80 font-normal"></div>
+            </div>
+            <button onclick="hideToast()" class="text-slate-400 hover:text-white p-0.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        </div>
+
+        <!-- Central Radar / Motion Status Card -->
+        <section id="statusCard" class="relative overflow-hidden rounded-3xl bg-slate-900 border border-slate-800 p-6 flex flex-col items-center justify-center text-center transition-all duration-300 shadow-xl">
+            <div id="ambientGlow" class="absolute inset-0 bg-indigo-500/5 opacity-0 transition-opacity duration-300 pointer-events-none"></div>
+            
+            <!-- Hidden Video & Canvas for Optical Camera Motion Mode -->
+            <div id="cameraPreviewWrapper" class="hidden relative w-44 h-32 rounded-2xl overflow-hidden border-2 border-slate-700 mb-3 bg-black shadow-inner">
+                <video id="cameraVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                <span class="absolute bottom-1.5 left-2 text-[10px] font-mono bg-black/70 text-emerald-400 px-1.5 py-0.5 rounded">OPTICAL FEED</span>
+            </div>
+
+            <!-- Radar Visualizer Circle -->
+            <div id="radarWrapper" class="relative w-36 h-36 flex items-center justify-center my-1">
+                <div id="pingRing" class="hidden absolute inset-0 rounded-full border-2 border-rose-500/40 animate-ping-slow"></div>
+                <div id="midRing" class="absolute inset-3 rounded-full border border-slate-700/80 transition-colors duration-300"></div>
+                <div id="coreCircle" class="relative w-26 h-26 w-24 h-24 rounded-full bg-slate-800/90 border-2 border-slate-700 flex flex-col items-center justify-center shadow-inner transition-all duration-200">
+                    <svg id="phoneIcon" class="w-9 h-9 text-slate-400 transition-transform duration-150" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
+                    </svg>
+                    <span id="deltaDisplay" class="mt-1 font-mono text-[11px] font-semibold text-slate-400">0.00</span>
+                </div>
+            </div>
+
+            <!-- Primary Status Text -->
+            <div class="mt-2 space-y-1 z-10">
+                <h2 id="mainStatusTitle" class="text-2xl font-extrabold tracking-tight text-white">Detector Off</h2>
+                <p id="mainStatusSub" class="text-sm text-slate-400 max-w-xs mx-auto">Tap Start Monitoring below to activate detection.</p>
+            </div>
+
+            <!-- Primary Action Button -->
+            <div class="mt-5 w-full z-10">
+                <button id="toggleBtn" onclick="toggleMonitoring()" class="w-full py-3.5 px-6 rounded-2xl font-semibold text-base bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white shadow-lg shadow-indigo-600/25 transition-all flex items-center justify-center space-x-2">
+                    <svg id="toggleIcon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <span id="toggleBtnText">Start Monitoring</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Real-time Waveform & Telemetry -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+            <div class="flex items-center justify-between">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Live Movement Wave</h3>
+                <span id="peakForceLabel" class="text-xs font-mono text-indigo-400">Peak: 0.00</span>
+            </div>
+
+            <div class="w-full h-24 bg-slate-950/80 rounded-xl border border-slate-800/80 overflow-hidden relative">
+                <canvas id="waveCanvas" class="w-full h-full block"></canvas>
+                <span class="absolute top-1.5 right-2 text-[10px] font-mono text-slate-500 pointer-events-none">Threshold Line</span>
+            </div>
+
+            <!-- 3-Metric Telemetry Grid -->
+            <div class="grid grid-cols-3 gap-2.5">
+                <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2 text-center">
+                    <div id="labelX" class="text-[11px] font-medium text-slate-400">X-Axis</div>
+                    <div id="axisX" class="font-mono text-sm font-semibold text-slate-200 mt-0.5">0.00</div>
+                </div>
+                <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2 text-center">
+                    <div id="labelY" class="text-[11px] font-medium text-slate-400">Y-Axis</div>
+                    <div id="axisY" class="font-mono text-sm font-semibold text-slate-200 mt-0.5">0.00</div>
+                </div>
+                <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2 text-center">
+                    <div id="labelZ" class="text-[11px] font-medium text-slate-400">Z-Axis</div>
+                    <div id="axisZ" class="font-mono text-sm font-semibold text-slate-200 mt-0.5">0.00</div>
+                </div>
+            </div>
+
+            <!-- Active Feed Diagnostic Bar -->
+            <div class="flex items-center justify-between text-[11px] text-slate-400 bg-slate-950/50 px-3 py-1.5 rounded-lg border border-slate-800/70">
+                <span>Active Feed:</span>
+                <span id="sensorSourceLabel" class="font-mono text-slate-300">Ready</span>
+            </div>
+        </section>
+
+        <!-- Controls & Settings Card -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Detection Settings</h3>
+
+            <!-- Sensitivity Slider -->
+            <div class="space-y-2">
+                <div class="flex justify-between items-center text-sm">
+                    <label for="sensitivitySlider" class="font-medium text-slate-200">Sensitivity</label>
+                    <span id="sensitivityLabel" class="font-mono text-xs px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">High (0.85)</span>
+                </div>
+                <input id="sensitivitySlider" type="range" min="1" max="10" value="7" class="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500">
+                <div class="flex justify-between text-[11px] text-slate-500">
+                    <span>Low (Big movement)</span>
+                    <span>High (Tiny movement)</span>
+                </div>
+            </div>
+
+            <div class="border-t border-slate-800/80 my-2"></div>
+
+            <!-- Audible Alarm Toggle -->
+            <div class="flex items-center justify-between py-1">
+                <div>
+                    <div class="text-sm font-medium text-slate-200">Audible Alert Siren</div>
+                    <div class="text-xs text-slate-400">Play sound when movement is detected</div>
+                </div>
+                <button id="alarmToggle" onclick="toggleAlarmSetting()" type="button" role="switch" aria-checked="true" class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-indigo-600 transition-colors duration-200 ease-in-out focus:outline-none">
+                    <span id="alarmKnob" class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out translate-x-5"></span>
+                </button>
+            </div>
+
+            <!-- Test Button -->
+            <div class="pt-1">
+                <button onmousedown="triggerSimulatedShake()" ontouchstart="triggerSimulatedShake()" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-xs font-medium text-slate-300 transition-colors flex items-center justify-center space-x-2">
+                    <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                    <span>Test Alert Siren & Visuals</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Motion Event Log -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Events</h3>
+                <button onclick="clearLogs()" class="text-xs text-slate-400 hover:text-white transition-colors">Clear</button>
+            </div>
+            <div id="eventLogList" class="space-y-2 max-h-40 overflow-y-auto pr-1 text-xs">
+                <div class="text-slate-500 italic py-2 text-center">No movement events recorded yet.</div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Offscreen canvas for optical camera frame differencing -->
+    <canvas id="offscreenCamCanvas" width="64" height="48" class="hidden"></canvas>
+
+    <script>
+        // ==========================================
+        // Application State & Configuration
+        // ==========================================
+        const state = {
+            mode: 'sensor', // 'sensor' | 'camera' | 'gps'
+            isMonitoring: false,
+            isMoving: false,
+            alarmEnabled: true,
+            sensitivityLevel: 7,
+            threshold: 0.85,
+            lastAccel: { x: null, y: null, z: null },
+            lastOrient: { alpha: null, beta: null, gamma: null },
+            lastCamFrame: null,
+            camStream: null,
+            camLoopId: null,
+            gpsWatchId: null,
+            lastGpsCoords: null,
+            currentDelta: 0,
+            peakDelta: 0,
+            history: new Array(80).fill(0),
+            lastAlertTime: 0,
+            motionCooldownTimer: null,
+            hasHardwareSensor: false,
+            activeSensorType: 'None',
+            genericAccel: null,
+            wakeLock: null
+        };
+
+        // DOM Elements
+        const els = {
+            toggleBtn: document.getElementById('toggleBtn'),
+            toggleBtnText: document.getElementById('toggleBtnText'),
+            toggleIcon: document.getElementById('toggleIcon'),
+            sensorBadge: document.getElementById('sensorBadge'),
+            sensorDot: document.getElementById('sensorDot'),
+            sensorStatusText: document.getElementById('sensorStatusText'),
+            statusCard: document.getElementById('statusCard'),
+            ambientGlow: document.getElementById('ambientGlow'),
+            cameraPreviewWrapper: document.getElementById('cameraPreviewWrapper'),
+            cameraVideo: document.getElementById('cameraVideo'),
+            radarWrapper: document.getElementById('radarWrapper'),
+            pingRing: document.getElementById('pingRing'),
+            midRing: document.getElementById('midRing'),
+            coreCircle: document.getElementById('coreCircle'),
+            phoneIcon: document.getElementById('phoneIcon'),
+            deltaDisplay: document.getElementById('deltaDisplay'),
+            mainStatusTitle: document.getElementById('mainStatusTitle'),
+            mainStatusSub: document.getElementById('mainStatusSub'),
+            labelX: document.getElementById('labelX'),
+            labelY: document.getElementById('labelY'),
+            labelZ: document.getElementById('labelZ'),
+            axisX: document.getElementById('axisX'),
+            axisY: document.getElementById('axisY'),
+            axisZ: document.getElementById('axisZ'),
+            sensorSourceLabel: document.getElementById('sensorSourceLabel'),
+            peakForceLabel: document.getElementById('peakForceLabel'),
+            sensitivitySlider: document.getElementById('sensitivitySlider'),
+            sensitivityLabel: document.getElementById('sensitivityLabel'),
+            alarmToggle: document.getElementById('alarmToggle'),
+            alarmKnob: document.getElementById('alarmKnob'),
+            eventLogList: document.getElementById('eventLogList'),
+            toastBox: document.getElementById('toastBox'),
+            toastMessage: document.getElementById('toastMessage'),
+            toastSub: document.getElementById('toastSub'),
+            toastIcon: document.getElementById('toastIcon'),
+            canvas: document.getElementById('waveCanvas'),
+            offscreenCamCanvas: document.getElementById('offscreenCamCanvas'),
+            modeTipText: document.getElementById('modeTipText')
+        };
+
+        const ctx = els.canvas.getContext('2d');
+        const camCtx = els.offscreenCamCanvas.getContext('2d', { willReadFrequently: true });
+        let synth = null;
+
+        // ==========================================
+        // Mode Switcher (Sensor vs Camera vs GPS)
+        // ==========================================
+        function switchMode(newMode) {
+            if (state.isMonitoring) {
+                stopMonitoring();
+            }
+            state.mode = newMode;
+            hideToast();
+
+            // Update mode tab buttons
+            ['sensor', 'camera', 'gps'].forEach(m => {
+                const btn = document.getElementById(`modeBtn-${m}`);
+                if (m === newMode) {
+                    btn.className = "py-2 px-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white shadow transition-all flex flex-col items-center justify-center space-y-0.5";
+                } else {
+                    btn.className = "py-2 px-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-all flex flex-col items-center justify-center space-y-0.5";
+                }
+            });
+
+            // Reset labels & guidance tips
+            els.cameraPreviewWrapper.classList.add('hidden');
+            els.radarWrapper.classList.remove('hidden');
+
+            if (newMode === 'sensor') {
+                els.modeTipText.innerHTML = `<strong>Shake / Tilt Mode:</strong> Uses built-in accelerometer & gyroscope. <em>If blocked by your browser's preview window, switch to <strong>Camera Motion</strong> or <strong>GPS Travel</strong>!</em>`;
+                els.labelX.textContent = 'X-Axis';
+                els.labelY.textContent = 'Y-Axis';
+                els.labelZ.textContent = 'Z-Axis';
+            } else if (newMode === 'camera') {
+                els.modeTipText.innerHTML = `<strong>Camera Optical Mode:</strong> Uses your phone's camera to detect whenever the phone moves or shifts view. Works reliably in almost all mobile browsers!`;
+                els.labelX.textContent = 'Pixel Shift';
+                els.labelY.textContent = 'Brightness';
+                els.labelZ.textContent = 'Frame Rate';
+            } else if (newMode === 'gps') {
+                els.modeTipText.innerHTML = `<strong>GPS Travel Mode:</strong> Detects if the phone is being carried away (walking, biking, or driving) using Location Services.`;
+                els.labelX.textContent = 'Speed';
+                els.labelY.textContent = 'Moved';
+                els.labelZ.textContent = 'Accuracy';
+            }
+
+            els.axisX.textContent = '0.00';
+            els.axisY.textContent = '0.00';
+            els.axisZ.textContent = '0.00';
+            updateSensitivity(els.sensitivitySlider.value);
+        }
+
+        // ==========================================
+        // Audio Synthesizer Setup (Tone.js)
+        // ==========================================
+        function initAudio() {
+            if (!synth && typeof Tone !== 'undefined') {
+                synth = new Tone.Synth({
+                    oscillator: { type: 'triangle' },
+                    envelope: { attack: 0.01, decay: 0.15, sustain: 0.1, release: 0.2 }
+                }).toDestination();
+            }
+        }
+
+        function playAlertSound() {
+            if (!state.alarmEnabled) return;
+            try {
+                initAudio();
+                if (Tone.context.state !== 'running') {
+                    Tone.start();
+                }
+                const now = Tone.now();
+                synth.triggerAttackRelease("A5", "16n", now);
+                synth.triggerAttackRelease("E6", "16n", now + 0.12);
+            } catch (err) {}
+        }
+
+        // ==========================================
+        // Toast Notification System
+        // ==========================================
+        function showToast(message, type = 'info', subMessage = '') {
+            els.toastMessage.textContent = message;
+            els.toastSub.textContent = subMessage;
+            els.toastSub.style.display = subMessage ? 'block' : 'none';
+            els.toastBox.classList.remove('hidden', 'bg-rose-950/90', 'border-rose-700', 'text-rose-200', 'bg-indigo-950/90', 'border-indigo-700', 'text-indigo-200', 'bg-amber-950/90', 'border-amber-700', 'text-amber-200');
+            
+            if (type === 'error') {
+                els.toastBox.classList.add('bg-rose-950/90', 'border-rose-700', 'text-rose-200');
+                els.toastIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>`;
+            } else if (type === 'warning') {
+                els.toastBox.classList.add('bg-amber-950/90', 'border-amber-700', 'text-amber-200');
+                els.toastIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>`;
+            } else {
+                els.toastBox.classList.add('bg-indigo-950/90', 'border-indigo-700', 'text-indigo-200');
+                els.toastIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>`;
+            }
+        }
+
+        function hideToast() {
+            els.toastBox.classList.add('hidden');
+        }
+
+        // ==========================================
+        // Sensitivity & Settings Handlers
+        // ==========================================
+        function updateSensitivity(val) {
+            state.sensitivityLevel = parseInt(val, 10);
+
+            if (state.mode === 'sensor') {
+                const mappedThreshold = (4.6 - (state.sensitivityLevel * 0.445)).toFixed(2);
+                state.threshold = Math.max(0.15, parseFloat(mappedThreshold));
+            } else if (state.mode === 'camera') {
+                // Visual pixel difference threshold (1..10 -> 28 down to 4)
+                const mappedThreshold = (30 - (state.sensitivityLevel * 2.6)).toFixed(1);
+                state.threshold = Math.max(3.5, parseFloat(mappedThreshold));
+            } else if (state.mode === 'gps') {
+                // Speed in m/s (1..10 -> 3.0 m/s down to 0.3 m/s)
+                const mappedThreshold = (3.3 - (state.sensitivityLevel * 0.3)).toFixed(2);
+                state.threshold = Math.max(0.3, parseFloat(mappedThreshold));
+            }
+
+            let desc = "Medium";
+            if (state.sensitivityLevel >= 8) desc = "Ultra High";
+            else if (state.sensitivityLevel >= 6) desc = "High";
+            else if (state.sensitivityLevel <= 3) desc = "Low";
+
+            els.sensitivityLabel.textContent = `${desc} (${state.threshold})`;
+        }
+
+        els.sensitivitySlider.addEventListener('input', (e) => updateSensitivity(e.target.value));
+        updateSensitivity(7);
+
+        function toggleAlarmSetting() {
+            state.alarmEnabled = !state.alarmEnabled;
+            els.alarmToggle.setAttribute('aria-checked', state.alarmEnabled);
+            if (state.alarmEnabled) {
+                els.alarmToggle.classList.replace('bg-slate-700', 'bg-indigo-600');
+                els.alarmKnob.classList.replace('translate-x-0', 'translate-x-5');
+                initAudio();
+            } else {
+                els.alarmToggle.classList.replace('bg-indigo-600', 'bg-slate-700');
+                els.alarmKnob.classList.replace('translate-x-5', 'translate-x-0');
+            }
+        }
+
+        // ==========================================
+        // Screen Wake Lock
+        // ==========================================
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    state.wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (err) {}
+        }
+
+        function releaseWakeLock() {
+            if (state.wakeLock) {
+                state.wakeLock.release().catch(() => {});
+                state.wakeLock = null;
+            }
+        }
+
+        // ==========================================
+        // Start / Stop Monitoring Dispatcher
+        // ==========================================
+        async function toggleMonitoring() {
+            if (state.isMonitoring) {
+                stopMonitoring();
+            } else {
+                await startMonitoring();
+            }
+        }
+
+        async function startMonitoring() {
+            hideToast();
+            try {
+                initAudio();
+                if (Tone.context.state !== 'running') {
+                    await Tone.start();
+                }
+            } catch (e) {}
+
+            state.peakDelta = 0;
+            els.peakForceLabel.textContent = 'Peak: 0.00';
+
+            if (state.mode === 'sensor') {
+                await startHardwareSensorMode();
+            } else if (state.mode === 'camera') {
+                await startCameraMotionMode();
+            } else if (state.mode === 'gps') {
+                startGpsMotionMode();
+            }
+        }
+
+        function stopMonitoring() {
+            state.isMonitoring = false;
+            state.isMoving = false;
+
+            // Clean up hardware sensors
+            window.removeEventListener('devicemotion', handleDeviceMotion, true);
+            window.removeEventListener('deviceorientation', handleDeviceOrientation, true);
+            if (state.genericAccel) {
+                try { state.genericAccel.stop(); } catch (e) {}
+                state.genericAccel = null;
+            }
+
+            // Clean up camera
+            if (state.camLoopId) {
+                cancelAnimationFrame(state.camLoopId);
+                state.camLoopId = null;
+            }
+            if (state.camStream) {
+                state.camStream.getTracks().forEach(t => t.stop());
+                state.camStream = null;
+            }
+            state.lastCamFrame = null;
+            els.cameraPreviewWrapper.classList.add('hidden');
+            els.radarWrapper.classList.remove('hidden');
+
+            // Clean up GPS
+            if (state.gpsWatchId !== null) {
+                navigator.geolocation.clearWatch(state.gpsWatchId);
+                state.gpsWatchId = null;
+            }
+            state.lastGpsCoords = null;
+
+            clearTimeout(state.motionCooldownTimer);
+            releaseWakeLock();
+            els.sensorSourceLabel.textContent = 'Standby';
+            els.sensorSourceLabel.className = 'font-mono text-slate-300';
+            updateUIState('off');
+        }
+
+        // ==========================================
+        // MODE 1: Hardware Accelerometer & Gyroscope
+        // ==========================================
+        async function startHardwareSensorMode() {
+            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                try {
+                    const permissionState = await DeviceMotionEvent.requestPermission();
+                    if (permissionState !== 'granted') {
+                        showToast(
+                            'Motion sensor permission denied.',
+                            'warning',
+                            'Switch to "2. Camera Motion" at the top of the screen—it detects movement without needing motion sensor permission!'
+                        );
+                        return;
+                    }
+                } catch (error) {
+                    showToast(
+                        'Preview window blocked motion sensors.',
+                        'warning',
+                        'Tap "2. Camera Motion" at the top to detect phone movement using your camera instead!'
+                    );
+                    return;
+                }
+            }
+
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try { await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+            }
+
+            state.isMonitoring = true;
+            state.hasHardwareSensor = false;
+            state.activeSensorType = 'Searching...';
+            state.lastAccel = { x: null, y: null, z: null };
+            state.lastOrient = { alpha: null, beta: null, gamma: null };
+            els.sensorSourceLabel.textContent = 'Initializing sensors...';
+
+            window.addEventListener('devicemotion', handleDeviceMotion, true);
+            window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+            startGenericAccelerometer();
+
+            requestWakeLock();
+            updateUIState('stationary');
+
+            setTimeout(() => {
+                if (state.isMonitoring && state.mode === 'sensor' && !state.hasHardwareSensor) {
+                    els.sensorSourceLabel.textContent = 'Blocked by Browser';
+                    els.sensorSourceLabel.className = 'font-mono text-amber-400';
+                    showToast(
+                        'Your browser blocked hardware motion sensors.',
+                        'warning',
+                        'Tap "2. Camera Motion" or "3. GPS Travel" at the top of the app—both work even when motion sensors are blocked!'
+                    );
+                }
+            }, 1400);
+        }
+
+        function startGenericAccelerometer() {
+            try {
+                if ('Accelerometer' in window) {
+                    const sensor = new Accelerometer({ frequency: 30 });
+                    sensor.addEventListener('reading', () => {
+                        if (!state.isMonitoring || state.mode !== 'sensor') return;
+                        if (state.activeSensorType !== 'Accelerometer (devicemotion)') {
+                            markSensorActive('Generic Accelerometer');
+                            processRawAcceleration(sensor.x || 0, sensor.y || 0, sensor.z || 0, true);
+                        }
+                    });
+                    sensor.addEventListener('error', () => {});
+                    sensor.start();
+                    state.genericAccel = sensor;
+                }
+            } catch (e) {}
+        }
+
+        function markSensorActive(sourceName) {
+            if (!state.hasHardwareSensor || state.activeSensorType !== sourceName) {
+                state.hasHardwareSensor = true;
+                state.activeSensorType = sourceName;
+                els.sensorSourceLabel.textContent = sourceName;
+                els.sensorSourceLabel.className = 'font-mono text-emerald-400';
+                hideToast();
+            }
+        }
+
+        function handleDeviceMotion(event) {
+            if (!state.isMonitoring || state.mode !== 'sensor') return;
+
+            let accel = event.acceleration;
+            let usingGravity = false;
+
+            if (!accel || (accel.x === null && accel.y === null && accel.z === null)) {
+                accel = event.accelerationIncludingGravity;
+                usingGravity = true;
+            }
+            if (!accel || (accel.x === null && accel.y === null && accel.z === null)) return;
+
+            markSensorActive('Accelerometer (devicemotion)');
+            processRawAcceleration(accel.x || 0, accel.y || 0, accel.z || 0, usingGravity);
+        }
+
+        function processRawAcceleration(x, y, z, includesGravity) {
+            els.axisX.textContent = x.toFixed(2);
+            els.axisY.textContent = y.toFixed(2);
+            els.axisZ.textContent = z.toFixed(2);
+
+            let delta = 0;
+            if (!includesGravity) {
+                delta = Math.sqrt(x * x + y * y + z * z);
+            } else if (state.lastAccel.x !== null) {
+                const dx = Math.abs(x - state.lastAccel.x);
+                const dy = Math.abs(y - state.lastAccel.y);
+                const dz = Math.abs(z - state.lastAccel.z);
+                delta = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+
+            state.lastAccel = { x, y, z };
+            processMovementDelta(delta, 'm/s²');
+        }
+
+        function handleDeviceOrientation(event) {
+            if (!state.isMonitoring || state.mode !== 'sensor') return;
+            if (state.activeSensorType.includes('Accelerometer')) return;
+
+            const { alpha, beta, gamma } = event;
+            if (alpha === null && beta === null && gamma === null) return;
+
+            markSensorActive('Gyroscope Tilt');
+            const a = alpha || 0, b = beta || 0, g = gamma || 0;
+            els.axisX.textContent = `${b.toFixed(1)}°`;
+            els.axisY.textContent = `${g.toFixed(1)}°`;
+            els.axisZ.textContent = `${a.toFixed(1)}°`;
+
+            let delta = 0;
+            if (state.lastOrient.beta !== null) {
+                let dAlpha = Math.abs(a - state.lastOrient.alpha);
+                if (dAlpha > 180) dAlpha = 360 - dAlpha;
+                const dBeta = Math.abs(b - state.lastOrient.beta);
+                const dGamma = Math.abs(g - state.lastOrient.gamma);
+                delta = Math.sqrt(dAlpha * dAlpha + dBeta * dBeta + dGamma * dGamma) * 0.35;
+            }
+
+            state.lastOrient = { alpha: a, beta: b, gamma: g };
+            processMovementDelta(delta, 'm/s²');
+        }
+
+        // ==========================================
+        // MODE 2: Camera Optical Flow Motion
+        // ==========================================
+        async function startCameraMotionMode() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Camera API not supported in this browser.', 'error');
+                return;
+            }
+
+            try {
+                // Prefer rear camera, fallback to any camera
+                let stream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: 'environment', width: { ideal: 320 }, height: { ideal: 240 } },
+                        audio: false
+                    });
+                } catch (e) {
+                    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                }
+
+                state.camStream = stream;
+                els.cameraVideo.srcObject = stream;
+                await els.cameraVideo.play();
+
+                state.isMonitoring = true;
+                state.lastCamFrame = null;
+                els.radarWrapper.classList.add('hidden');
+                els.cameraPreviewWrapper.classList.remove('hidden');
+                els.sensorSourceLabel.textContent = 'Camera Optical Sensor';
+                els.sensorSourceLabel.className = 'font-mono text-emerald-400';
+
+                requestWakeLock();
+                updateUIState('stationary');
+                analyzeCameraFrame();
+            } catch (err) {
+                showToast(
+                    'Camera permission denied or unavailable.',
+                    'error',
+                    'Allow camera permission when prompted, or try "3. GPS Travel" mode.'
+                );
+            }
+        }
+
+        function analyzeCameraFrame() {
+            if (!state.isMonitoring || state.mode !== 'camera') return;
+
+            const w = 64, h = 48;
+            camCtx.drawImage(els.cameraVideo, 0, 0, w, h);
+            const frame = camCtx.getImageData(0, 0, w, h).data;
+
+            let totalBrightness = 0;
+            let diffSum = 0;
+            const pixelCount = w * h;
+
+            for (let i = 0; i < frame.length; i += 4) {
+                // Luma brightness
+                const luma = 0.299 * frame[i] + 0.587 * frame[i + 1] + 0.114 * frame[i + 2];
+                totalBrightness += luma;
+
+                if (state.lastCamFrame) {
+                    diffSum += Math.abs(luma - state.lastCamFrame[i / 4]);
+                }
+            }
+
+            // Store grayscale array for next frame comparison
+            if (!state.lastCamFrame) {
+                state.lastCamFrame = new Float32Array(pixelCount);
+            }
+            for (let i = 0; i < frame.length; i += 4) {
+                state.lastCamFrame[i / 4] = 0.299 * frame[i] + 0.587 * frame[i + 1] + 0.114 * frame[i + 2];
+            }
+
+            const avgShift = diffSum / pixelCount;
+            const avgBrightness = totalBrightness / pixelCount;
+
+            els.axisX.textContent = avgShift.toFixed(1);
+            els.axisY.textContent = `${Math.round(avgBrightness)}`;
+            els.axisZ.textContent = 'Active';
+
+            processMovementDelta(avgShift, 'px');
+            state.camLoopId = requestAnimationFrame(analyzeCameraFrame);
+        }
+
+        // ==========================================
+        // MODE 3: GPS Travel / Speed Detection
+        // ==========================================
+        function startGpsMotionMode() {
+            if (!('geolocation' in navigator)) {
+                showToast('GPS Location not supported on this device.', 'error');
+                return;
+            }
+
+            state.isMonitoring = true;
+            state.lastGpsCoords = null;
+            els.sensorSourceLabel.textContent = 'Acquiring GPS satellites...';
+            els.sensorSourceLabel.className = 'font-mono text-amber-400';
+
+            requestWakeLock();
+            updateUIState('stationary');
+
+            state.gpsWatchId = navigator.geolocation.watchPosition(
+                (pos) => {
+                    if (!state.isMonitoring || state.mode !== 'gps') return;
+
+                    els.sensorSourceLabel.textContent = 'GPS Location Active';
+                    els.sensorSourceLabel.className = 'font-mono text-emerald-400';
+                    hideToast();
+
+                    const { latitude, longitude, speed, accuracy } = pos.coords;
+                    let measuredSpeed = speed !== null && speed >= 0 ? speed : 0;
+                    let distanceMoved = 0;
+
+                    if (state.lastGpsCoords) {
+                        distanceMoved = haversineMeters(
+                            state.lastGpsCoords.lat,
+                            state.lastGpsCoords.lon,
+                            latitude,
+                            longitude
+                        );
+                        const dt = (pos.timestamp - state.lastGpsCoords.time) / 1000;
+                        if (speed === null && dt > 0 && distanceMoved > (accuracy * 0.5)) {
+                            measuredSpeed = distanceMoved / dt;
+                        }
+                    }
+
+                    state.lastGpsCoords = { lat: latitude, lon: longitude, time: pos.timestamp };
+
+                    els.axisX.textContent = `${measuredSpeed.toFixed(1)} m/s`;
+                    els.axisY.textContent = `${distanceMoved.toFixed(1)} m`;
+                    els.axisZ.textContent = `±${Math.round(accuracy)}m`;
+
+                    processMovementDelta(measuredSpeed, 'm/s');
+                },
+                (err) => {
+                    showToast(
+                        'Location access denied or unavailable.',
+                        'error',
+                        'Enable Location permission in your browser settings to detect travel.'
+                    );
+                    stopMonitoring();
+                },
+                { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+            );
+        }
+
+        function haversineMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        // ==========================================
+        // Shared Movement Processing & Alerts
+        // ==========================================
+        function processMovementDelta(delta, unit = 'm/s²') {
+            state.currentDelta = delta;
+
+            if (delta > state.peakDelta) {
+                state.peakDelta = delta;
+                els.peakForceLabel.textContent = `Peak: ${state.peakDelta.toFixed(2)}`;
+            }
+
+            els.deltaDisplay.textContent = `${delta.toFixed(2)} ${unit}`;
+
+            state.history.push(delta);
+            if (state.history.length > 80) {
+                state.history.shift();
+            }
+
+            if (delta >= state.threshold) {
+                triggerMovementDetected(delta, unit);
+            }
+        }
+
+        function triggerMovementDetected(delta, unit = 'm/s²') {
+            const now = Date.now();
+
+            if (!state.isMoving || (now - state.lastAlertTime > 1200)) {
+                state.lastAlertTime = now;
+                playAlertSound();
+                addLogEntry(delta, unit);
+
+                if (navigator.vibrate) {
+                    navigator.vibrate([120, 60, 120]);
+                }
+            }
+
+            state.isMoving = true;
+            updateUIState('moving');
+
+            clearTimeout(state.motionCooldownTimer);
+            state.motionCooldownTimer = setTimeout(() => {
+                if (state.isMonitoring) {
+                    state.isMoving = false;
+                    updateUIState('stationary');
+                }
+            }, 1500);
+        }
+
+        function triggerSimulatedShake() {
+            const burst = () => {
+                let count = 0;
+                const interval = setInterval(() => {
+                    const fakeForce = state.threshold + 1.5 + Math.random() * 2.5;
+                    processMovementDelta(fakeForce, state.mode === 'camera' ? 'px' : 'm/s²');
+                    count++;
+                    if (count >= 6) clearInterval(interval);
+                }, 90);
+            };
+
+            if (!state.isMonitoring) {
+                startMonitoring().then(burst);
+            } else {
+                burst();
+            }
+        }
+
+        // ==========================================
+        // UI State Transitions
+        // ==========================================
+        function updateUIState(mode) {
+            if (mode === 'off') {
+                els.sensorBadge.className = "flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700/80";
+                els.sensorDot.className = "w-2 h-2 rounded-full bg-slate-500";
+                els.sensorStatusText.textContent = "Standby";
+
+                els.statusCard.className = "relative overflow-hidden rounded-3xl bg-slate-900 border border-slate-800 p-6 flex flex-col items-center justify-center text-center transition-all duration-300 shadow-xl";
+                els.ambientGlow.className = "absolute inset-0 bg-indigo-500/5 opacity-0 transition-opacity duration-300 pointer-events-none";
+                els.pingRing.classList.add('hidden');
+                els.midRing.className = "absolute inset-3 rounded-full border border-slate-700/80 transition-colors duration-300";
+                els.coreCircle.className = "relative w-24 h-24 rounded-full bg-slate-800/90 border-2 border-slate-700 flex flex-col items-center justify-center shadow-inner transition-all duration-200";
+                els.phoneIcon.className = "w-9 h-9 text-slate-400 transition-transform duration-150";
+                els.deltaDisplay.textContent = "0.00";
+
+                els.mainStatusTitle.textContent = "Detector Off";
+                els.mainStatusTitle.className = "text-2xl font-extrabold tracking-tight text-white";
+                els.mainStatusSub.textContent = "Tap Start Monitoring below to activate detection.";
+
+                els.toggleBtn.className = "w-full py-3.5 px-6 rounded-2xl font-semibold text-base bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white shadow-lg shadow-indigo-600/25 transition-all flex items-center justify-center space-x-2";
+                els.toggleBtnText.textContent = "Start Monitoring";
+                els.toggleIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>`;
+            } 
+            else if (mode === 'stationary') {
+                els.sensorBadge.className = "flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-950/80 text-emerald-400 border border-emerald-700/60";
+                els.sensorDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+                els.sensorStatusText.textContent = "Armed";
+
+                els.statusCard.className = "relative overflow-hidden rounded-3xl bg-slate-900 border border-emerald-500/40 p-6 flex flex-col items-center justify-center text-center transition-all duration-300 shadow-xl shadow-emerald-950/20";
+                els.ambientGlow.className = "absolute inset-0 bg-emerald-500/10 opacity-100 transition-opacity duration-300 pointer-events-none";
+                els.pingRing.classList.add('hidden');
+                els.midRing.className = "absolute inset-3 rounded-full border border-emerald-500/40 transition-colors duration-300";
+                els.coreCircle.className = "relative w-24 h-24 rounded-full bg-emerald-950/50 border-2 border-emerald-500/60 flex flex-col items-center justify-center shadow-inner transition-all duration-200";
+                els.phoneIcon.className = "w-9 h-9 text-emerald-400 transition-transform duration-150";
+                els.cameraPreviewWrapper.className = "relative w-44 h-32 rounded-2xl overflow-hidden border-2 border-emerald-500 mb-3 bg-black shadow-inner";
+
+                els.mainStatusTitle.textContent = "Phone Stationary";
+                els.mainStatusTitle.className = "text-2xl font-extrabold tracking-tight text-emerald-400";
+                els.mainStatusSub.textContent = "Monitoring active. Watching for any movement...";
+
+                els.toggleBtn.className = "w-full py-3.5 px-6 rounded-2xl font-semibold text-base bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-200 border border-slate-700 transition-all flex items-center justify-center space-x-2";
+                els.toggleBtnText.textContent = "Stop Monitoring";
+                els.toggleIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"></path>`;
+            } 
+            else if (mode === 'moving') {
+                els.sensorBadge.className = "flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-950 text-rose-400 border border-rose-600";
+                els.sensorDot.className = "w-2 h-2 rounded-full bg-rose-500 animate-ping";
+                els.sensorStatusText.textContent = "MOTION";
+
+                els.statusCard.className = "relative overflow-hidden rounded-3xl bg-rose-950/30 border-2 border-rose-500 p-6 flex flex-col items-center justify-center text-center transition-all duration-150 shadow-2xl shadow-rose-600/30";
+                els.ambientGlow.className = "absolute inset-0 bg-rose-500/20 opacity-100 transition-opacity duration-150 pointer-events-none";
+                els.pingRing.classList.remove('hidden');
+                els.midRing.className = "absolute inset-3 rounded-full border-2 border-rose-500/70 transition-colors duration-150";
+                els.coreCircle.className = "relative w-24 h-24 rounded-full bg-rose-600 border-2 border-rose-300 flex flex-col items-center justify-center shadow-lg scale-105 transition-all duration-150";
+                els.phoneIcon.className = "w-9 h-9 text-white rotate-12 transition-transform duration-150";
+                els.cameraPreviewWrapper.className = "relative w-44 h-32 rounded-2xl overflow-hidden border-2 border-rose-500 mb-3 bg-black shadow-lg scale-105 transition-transform";
+
+                els.mainStatusTitle.textContent = "MOVEMENT DETECTED!";
+                els.mainStatusTitle.className = "text-2xl font-extrabold tracking-tight text-rose-400 animate-pulse-fast";
+                els.mainStatusSub.textContent = "Phone movement exceeded threshold!";
+            }
+        }
+
+        // ==========================================
+        // Event History Logger
+        // ==========================================
+        function addLogEntry(force, unit) {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            
+            if (els.eventLogList.querySelector('.italic')) {
+                els.eventLogList.innerHTML = '';
+            }
+
+            const modeTag = state.mode === 'camera' ? 'Cam' : (state.mode === 'gps' ? 'GPS' : 'Sensor');
+            const item = document.createElement('div');
+            item.className = "flex items-center justify-between bg-slate-950/70 border border-slate-800/90 rounded-xl px-3 py-2";
+            item.innerHTML = `
+                <div class="flex items-center space-x-2">
+                    <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                    <span class="font-medium text-slate-200">Motion (${modeTag})</span>
+                </div>
+                <div class="flex items-center space-x-3 font-mono">
+                    <span class="text-rose-400 font-semibold">${force.toFixed(2)} ${unit}</span>
+                    <span class="text-slate-500">${timeStr}</span>
+                </div>
+            `;
+            els.eventLogList.prepend(item);
+
+            if (els.eventLogList.children.length > 20) {
+                els.eventLogList.removeChild(els.eventLogList.lastChild);
+            }
+        }
+
+        function clearLogs() {
+            els.eventLogList.innerHTML = `<div class="text-slate-500 italic py-2 text-center">No movement events recorded yet.</div>`;
+            state.peakDelta = 0;
+            els.peakForceLabel.textContent = 'Peak: 0.00';
+        }
+
+        // ==========================================
+        // Real-time Canvas Waveform Renderer
+        // ==========================================
+        function resizeCanvas() {
+            const rect = els.canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            els.canvas.width = rect.width * dpr;
+            els.canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+        }
+
+        function drawWaveform() {
+            const width = els.canvas.parentElement.clientWidth;
+            const height = els.canvas.parentElement.clientHeight;
+
+            ctx.clearRect(0, 0, width, height);
+
+            ctx.strokeStyle = 'rgba(51, 65, 85, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, height * 0.5);
+            ctx.lineTo(width, height * 0.5);
+            ctx.stroke();
+
+            const maxScale = Math.max(state.threshold * 1.6, 5.0);
+
+            // Threshold Line
+            const threshY = height - (Math.min(state.threshold, maxScale) / maxScale) * (height - 16) - 8;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.55)';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(0, threshY);
+            ctx.lineTo(width, threshY);
+            ctx.stroke();
+            ctx.restore();
+
+            // History Line
+            const stepX = width / (state.history.length - 1);
+            ctx.beginPath();
+            for (let i = 0; i < state.history.length; i++) {
+                const val = state.history[i];
+                const normalized = Math.min(val / maxScale, 1);
+                const x = i * stepX;
+                const y = height - (normalized * (height - 16)) - 8;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+
+            ctx.strokeStyle = state.isMoving ? '#fb7185' : (state.isMonitoring ? '#34d399' : '#6366f1');
+            ctx.lineWidth = 2.5;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+
+            if (state.isMonitoring && state.mode !== 'camera') {
+                state.history.push(state.currentDelta * 0.85);
+                state.currentDelta *= 0.85;
+                if (state.history.length > 80) state.history.shift();
+            }
+
+            requestAnimationFrame(drawWaveform);
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        window.onload = function() {
+            resizeCanvas();
+            drawWaveform();
+        };
+    </script>
+</body>
+</html>
